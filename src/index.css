@@ -1,1 +1,29 @@
 @import "tailwindcss";
+
+@theme {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  :root { color-scheme: dark; }
+  body { @apply bg-gray-900 text-white antialiased; }
+  button, summary, select { cursor: pointer; }
+  button:disabled { cursor: default; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-blue-400; }
+  dialog { @apply m-auto text-white; }
+  dialog::backdrop { background: rgb(3 7 18 / 0.7); }
+}
+
+@layer components {
+  .btn { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition active:translate-y-px disabled:opacity-60; }
+  .btn-main { @apply bg-blue-600 text-white hover:bg-blue-700; }
+  .btn-quiet { @apply bg-gray-700 text-white hover:bg-gray-600; }
+  .btn-danger { @apply bg-red-700 text-white hover:bg-red-800; }
+  .btn-icon { @apply grid size-11 shrink-0 place-items-center rounded-lg text-gray-300 transition hover:bg-gray-700 hover:text-white; }
+  .label { @apply mb-1.5 block text-sm text-gray-300; }
+  .input { @apply min-h-11 w-full rounded-lg border border-gray-500 bg-gray-900 px-3.5 py-2 text-white placeholder:text-gray-400 focus:border-blue-400 focus:outline-2 focus:outline-blue-400; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}

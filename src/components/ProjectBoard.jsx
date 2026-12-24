@@ -1,119 +1,127 @@
-import { useState, useEffect } from 'react'
-import { ref, onValue, push, remove, update } from 'firebase/database'
-import { db } from '../firebase'
-import TaskCard from './TaskCard'
+import { useEffect, useState } from 'react'
+import { closestCorners, DndContext, DragOverlay, KeyboardSensor, MouseSensor, TouchSensor, useDroppable, useSensor, useSensors } from '@dnd-kit/core'
+import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { CaretLeft, Plus } from '@phosphor-icons/react'
+import { Link, useParams } from 'react-router-dom'
+import { COLUMNS } from '../lib/board'
+import { useBoards } from '../store/session'
+import Header from './Header'
+import TaskCard, { Card } from './TaskCard'
+import TaskDialog from './TaskDialog'
 
-const COLUMNS = ['To Do', 'In Progress', 'Done']
+function Column({ name, tasks, onAdd, onOpen }) {
+  const { setNodeRef, isOver } = useDroppable({ id: name })
+  return (
+    <section aria-label={name} ref={setNodeRef} className={`rounded-xl border bg-gray-800 p-3 ${isOver ? 'border-blue-400' : 'border-gray-700'}`}>
+      <div className="mb-2 flex items-center justify-between pl-1">
+        <h2 className="font-semibold">{name} <span className="ml-1 font-normal text-gray-300">{tasks.length}</span></h2>
+        <button type="button" className="btn-icon" aria-label={`Add a task to ${name}`} onClick={onAdd}><Plus size={20} weight="bold" /></button>
+      </div>
+      <SortableContext items={tasks.map(t => t.id)} strategy={verticalListSortingStrategy}>
+        <ul className="space-y-3">
+          {tasks.map(t => <TaskCard key={t.id} task={t} onOpen={() => onOpen(t.id)} />)}
+        </ul>
+      </SortableContext>
+      {tasks.length === 0 && <p className="rounded-lg border border-dashed border-gray-600 px-3 py-8 text-center text-sm text-gray-300">No tasks here</p>}
+    </section>
+  )
+}
 
-export default function ProjectBoard({ project, user, onBack }) {
-  const [tasks, setTasks] = useState([])
-  const [showNewTask, setShowNewTask] = useState(null)
-  const [newTaskTitle, setNewTaskTitle] = useState('')
-  const [newTaskPriority, setNewTaskPriority] = useState('medium')
-  const [newTaskDue, setNewTaskDue] = useState('')
+// A number between the two neighbours, so only the moved task has to be saved
+function between(before, after) {
+  const rank = task => task.order ?? task.createdAt
+  if (before && after) return (rank(before) + rank(after)) / 2
+  if (before) return rank(before) + 1000
+  if (after) return rank(after) - 1000
+  return Date.now()
+}
 
-  useEffect(() => {
-    const tasksRef = ref(db, `tasks/${user.uid}/${project.id}`)
-    onValue(tasksRef, (snapshot) => {
-      const data = snapshot.val()
-      if (data) {
-        const list = Object.entries(data).map(([id, val]) => ({ id, ...val }))
-        setTasks(list)
-      } else {
-        setTasks([])
-      }
-    })
-  }, [project.id, user.uid])
+export default function ProjectBoard() {
+  const { id } = useParams()
+  const { projects, tasks: allTasks, loading, updateTask } = useBoards()
+  const [dialog, setDialog] = useState(null) // { taskId } or { column }
+  const [drag, setDrag] = useState(null)     // { taskId, columns } while a card is moving
 
-  const createTask = async (column) => {
-    if (!newTaskTitle.trim()) return
-    const tasksRef = ref(db, `tasks/${user.uid}/${project.id}`)
-    await push(tasksRef, {
-      title: newTaskTitle,
-      column,
-      priority: newTaskPriority,
-      dueDate: newTaskDue,
-      comments: [],
-      createdAt: Date.now()
-    })
-    setNewTaskTitle('')
-    setNewTaskPriority('medium')
-    setNewTaskDue('')
-    setShowNewTask(null)
+  const project = projects.find(p => p.id === id)
+  const tasks = allTasks[id] ?? []
+  const byId = taskId => tasks.find(t => t.id === taskId)
+
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 8 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  )
+
+  useEffect(() => { if (project) document.title = `${project.name} | TaskFlow` }, [project])
+
+  // Which task ids are in each column. While dragging, the order on screen.
+  const saved = Object.fromEntries(COLUMNS.map(c => [c, tasks.filter(t => t.column === c).map(t => t.id)]))
+  const columns = drag?.columns ?? saved
+  const columnOf = itemId => COLUMNS.find(c => c === itemId || columns[c].includes(itemId))
+
+  const onDragOver = ({ active, over }) => {
+    const from = columnOf(active.id)
+    const to = over && columnOf(over.id)
+    if (!to || from === to) return
+    const target = columns[to]
+    const index = target.includes(over.id) ? target.indexOf(over.id) : target.length
+    setDrag(d => ({ ...d, columns: {
+      ...columns,
+      [from]: columns[from].filter(taskId => taskId !== active.id),
+      [to]: [...target.slice(0, index), active.id, ...target.slice(index)],
+    } }))
   }
 
-  const moveTask = async (taskId, newColumn) => {
-    await update(ref(db, `tasks/${user.uid}/${project.id}/${taskId}`), { column: newColumn })
+  const onDragEnd = ({ active, over }) => {
+    const column = columnOf(active.id)
+    let list = columns[column]
+    if (over && list.includes(over.id)) list = arrayMove(list, list.indexOf(active.id), list.indexOf(over.id))
+    if (over && list.join() !== saved[column].join()) {
+      const index = list.indexOf(active.id)
+      updateTask(id, active.id, { column, order: between(byId(list[index - 1]), byId(list[index + 1])) })
+    }
+    setDrag(null)
   }
 
-  const deleteTask = async (taskId) => {
-    await remove(ref(db, `tasks/${user.uid}/${project.id}/${taskId}`))
+  // What a screen reader says while a card moves
+  const name = item => byId(item.id)?.title
+  const announcements = {
+    onDragStart: ({ active }) => `Picked up ${name(active)}.`,
+    onDragOver: ({ active, over }) => over ? `${name(active)} is over ${columnOf(over.id)}.` : undefined,
+    onDragEnd: ({ active, over }) => over ? `${name(active)} is now in ${columnOf(over.id)}.` : `${name(active)} was put back.`,
+    onDragCancel: ({ active }) => `${name(active)} was put back.`,
   }
-
-  const priorityColor = { low: 'bg-green-500', medium: 'bg-yellow-500', high: 'bg-red-500' }
+  const instructions = { draggable: 'Press space to pick up the task. Move it with the arrow keys. Press space again to drop it, or escape to cancel.' }
 
   return (
-    <div className="min-h-screen bg-gray-900 text-white">
-      <nav className="bg-gray-800 border-b border-gray-700 px-6 py-4 flex items-center gap-4">
-        <button onClick={onBack} className="text-gray-400 hover:text-white transition">← Back</button>
-        <div className={`w-3 h-3 rounded-full ${project.color}`} />
-        <h1 className="text-xl font-bold">{project.name}</h1>
-      </nav>
-
-      <div className="p-6 grid grid-cols-1 md:grid-cols-3 gap-6">
-        {COLUMNS.map(column => {
-          const columnTasks = tasks.filter(t => t.column === column)
-          return (
-            <div key={column} className="bg-gray-800 rounded-xl p-4 border border-gray-700">
-              <div className="flex justify-between items-center mb-4">
-                <div className="flex items-center gap-2">
-                  <h2 className="font-semibold text-gray-200">{column}</h2>
-                  <span className="bg-gray-700 text-gray-400 text-xs px-2 py-0.5 rounded-full">
-                    {columnTasks.length}
-                  </span>
-                </div>
-                <button onClick={() => setShowNewTask(column)}
-                  className="text-gray-400 hover:text-white text-xl transition">+</button>
-              </div>
-
-              {showNewTask === column && (
-                <div className="bg-gray-700 p-3 rounded-lg mb-3 space-y-2">
-                  <input value={newTaskTitle} onChange={e => setNewTaskTitle(e.target.value)}
-                    className="w-full bg-gray-600 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    placeholder="Task title..." autoFocus
-                    onKeyDown={e => e.key === 'Enter' && createTask(column)} />
-                  <select value={newTaskPriority} onChange={e => setNewTaskPriority(e.target.value)}
-                    className="w-full bg-gray-600 text-white px-3 py-2 rounded-lg text-sm focus:outline-none">
-                    <option value="low">🟢 Low Priority</option>
-                    <option value="medium">🟡 Medium Priority</option>
-                    <option value="high">🔴 High Priority</option>
-                  </select>
-                  <input type="date" value={newTaskDue} onChange={e => setNewTaskDue(e.target.value)}
-                    className="w-full bg-gray-600 text-white px-3 py-2 rounded-lg text-sm focus:outline-none" />
-                  <div className="flex gap-2">
-                    <button onClick={() => createTask(column)}
-                      className="flex-1 bg-blue-600 hover:bg-blue-700 py-2 rounded-lg text-sm transition">
-                      Add Task
-                    </button>
-                    <button onClick={() => setShowNewTask(null)}
-                      className="flex-1 bg-gray-600 hover:bg-gray-500 py-2 rounded-lg text-sm transition">
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-3">
-                {columnTasks.map(task => (
-                  <TaskCard key={task.id} task={task} user={user} project={project}
-                    columns={COLUMNS} onMove={moveTask} onDelete={deleteTask}
-                    priorityColor={priorityColor} />
+    <>
+      <Header />
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
+        <Link to="/" className="inline-flex min-h-11 items-center gap-1 pr-2 text-gray-300 hover:text-white"><CaretLeft size={18} /> My projects</Link>
+        {loading && <p role="status" className="mt-4 text-gray-300">Loading the board</p>}
+        {!loading && !project && <h1 className="mt-4 text-2xl font-bold">This project does not exist any more</h1>}
+        {project && (
+          <>
+            <h1 className="mt-1 mb-6 flex items-center gap-3 text-3xl font-bold tracking-tight wrap-anywhere">
+              <span className={`size-4 shrink-0 rounded-full ${project.color}`} />{project.name}
+            </h1>
+            <DndContext sensors={sensors} collisionDetection={closestCorners} accessibility={{ announcements, screenReaderInstructions: instructions }}
+              onDragStart={({ active }) => setDrag({ taskId: active.id, columns: saved })} onDragOver={onDragOver} onDragEnd={onDragEnd} onDragCancel={() => setDrag(null)}>
+              <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-3">
+                {COLUMNS.map(c => (
+                  <Column key={c} name={c} tasks={columns[c].map(byId).filter(Boolean)} onAdd={() => setDialog({ column: c })} onOpen={taskId => setDialog({ taskId })} />
                 ))}
               </div>
-            </div>
-          )
-        })}
-      </div>
-    </div>
+              <DragOverlay>
+                {drag && byId(drag.taskId) && <Card task={byId(drag.taskId)} lifted handle={<span className="w-7 shrink-0" />} />}
+              </DragOverlay>
+            </DndContext>
+          </>
+        )}
+      </main>
+      {dialog && (dialog.column || byId(dialog.taskId)) && (
+        <TaskDialog key={dialog.taskId ?? 'new'} projectId={id} task={dialog.taskId && byId(dialog.taskId)} column={dialog.column} onClose={() => setDialog(null)} />
+      )}
+    </>
   )
 }

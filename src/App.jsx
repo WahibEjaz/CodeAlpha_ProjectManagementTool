@@ -1,28 +1,48 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
-import { useAuthState } from 'react-firebase-hooks/auth'
-import { auth } from './firebase'
+import { Link, Navigate, Route, Routes } from 'react-router-dom'
+import BoardsProvider from './store/BoardsProvider'
+import SessionProvider from './store/SessionProvider'
+import { useSession } from './store/session'
+import ProjectBoard from './components/ProjectBoard'
+import Dashboard from './pages/Dashboard'
 import Login from './pages/Login'
 import Register from './pages/Register'
-import Dashboard from './pages/Dashboard'
 
-function App() {
-  const [user, loading] = useAuthState(auth)
+function Pages() {
+  const { user, store, waiting } = useSession()
 
-  if (loading) return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-900">
-      <div className="text-white text-xl">Loading...</div>
-    </div>
-  )
+  if (waiting) return <p role="status" className="grid min-h-dvh place-items-center text-gray-300">Signing you in</p>
+
+  if (!user) {
+    return (
+      <Routes>
+        <Route path="/register" element={<Register />} />
+        <Route path="*" element={<Login />} />
+      </Routes>
+    )
+  }
 
   return (
-    <BrowserRouter>
+    <BoardsProvider key={user.id} store={store}>
       <Routes>
-        <Route path="/login" element={!user ? <Login /> : <Navigate to="/" />} />
-        <Route path="/register" element={!user ? <Register /> : <Navigate to="/" />} />
-        <Route path="/*" element={user ? <Dashboard /> : <Navigate to="/login" />} />
+        <Route path="/" element={<Dashboard />} />
+        <Route path="/project/:id" element={<ProjectBoard />} />
+        <Route path="/login" element={<Navigate to="/" replace />} />
+        <Route path="/register" element={<Navigate to="/" replace />} />
+        <Route path="*" element={
+          <main className="grid min-h-dvh place-content-center gap-4 text-center">
+            <h1 className="text-2xl font-bold">This page does not exist</h1>
+            <Link to="/" className="btn btn-main">Go to my projects</Link>
+          </main>
+        } />
       </Routes>
-    </BrowserRouter>
+    </BoardsProvider>
   )
 }
 
-export default App
+export default function App() {
+  return (
+    <SessionProvider>
+      <Pages />
+    </SessionProvider>
+  )
+}
