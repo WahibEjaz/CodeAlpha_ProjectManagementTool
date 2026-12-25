@@ -6,13 +6,13 @@ import Dialog from './Dialog'
 
 function Comments({ projectId, task }) {
   const { user } = useSession()
-  const { updateTask } = useBoards()
+  const { addComment } = useBoards()
   const [text, setText] = useState('')
 
   const add = event => {
     event.preventDefault()
     if (!text.trim()) return
-    updateTask(projectId, task.id, { comments: [...task.comments, { text: text.trim(), author: user.name, createdAt: Date.now() }] })
+    addComment(projectId, task.id, { text: text.trim(), author: user.name, createdAt: Date.now() })
     setText('')
   }
 
@@ -20,8 +20,8 @@ function Comments({ projectId, task }) {
     <section className="mt-6 border-t border-gray-600 pt-5">
       <h3 className="mb-3 font-semibold">Comments</h3>
       <ul className="mb-3 space-y-2">
-        {task.comments.map((c, i) => (
-          <li key={i} className="rounded-lg bg-gray-700 p-3 text-sm wrap-anywhere"><b className="text-blue-200">{c.author}</b><br />{c.text}</li>
+        {task.comments.map(c => (
+          <li key={c.id} className="rounded-lg bg-gray-700 p-3 text-sm wrap-anywhere"><b className="text-blue-200">{c.author}</b><br />{c.text}</li>
         ))}
       </ul>
       <form onSubmit={add} className="flex gap-2">
@@ -33,13 +33,14 @@ function Comments({ projectId, task }) {
 }
 
 // Without a task it makes a new one in the given column
-export default function TaskDialog({ projectId, task, column, onClose }) {
+export default function TaskDialog({ projectId, people, task, column, onClose }) {
   const { addTask, updateTask, removeTask } = useBoards()
   const [form, setForm] = useState({
     title: task?.title ?? '',
     column: task?.column ?? column,
     priority: task?.priority ?? 'medium',
     dueDate: task?.dueDate ?? '',
+    person: people.some(p => p.id === task?.person) ? task.person : '',
   })
   const set = event => setForm(f => ({ ...f, [event.target.name]: event.target.value }))
 
@@ -48,7 +49,7 @@ export default function TaskDialog({ projectId, task, column, onClose }) {
     const values = { ...form, title: form.title.trim() }
     if (!values.title) return
     const now = Date.now()
-    if (!task) addTask(projectId, { ...values, comments: [], createdAt: now, order: now })
+    if (!task) addTask(projectId, { ...values, createdAt: now, order: now })
     else updateTask(projectId, task.id, values.column === task.column ? values : { ...values, order: now })
     onClose()
   }
@@ -76,6 +77,15 @@ export default function TaskDialog({ projectId, task, column, onClose }) {
           <span className="label">Due date (optional)</span>
           <input name="dueDate" type="date" className="input" value={form.dueDate} onChange={set} />
         </label>
+        {people.length > 1 && (
+          <label className="block">
+            <span className="label">Who does it?</span>
+            <select name="person" className="input" value={form.person} onChange={set}>
+              <option value="">Nobody yet</option>
+              {people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </label>
+        )}
         <div className="flex gap-3 pt-1">
           {task && <button type="button" className="btn btn-quiet" onClick={() => { removeTask(projectId, task.id); onClose() }}><Trash size={18} /> Delete</button>}
           <button type="submit" className="btn btn-main flex-1">{task ? 'Save' : 'Add task'}</button>

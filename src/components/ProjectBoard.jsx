@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react'
 import { closestCorners, DndContext, DragOverlay, KeyboardSensor, MouseSensor, TouchSensor, useDroppable, useSensor, useSensors } from '@dnd-kit/core'
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { CaretLeft, Plus } from '@phosphor-icons/react'
+import { CaretLeft, Plus, UsersThree } from '@phosphor-icons/react'
 import { Link, useParams } from 'react-router-dom'
 import { COLUMNS } from '../lib/board'
 import { useBoards } from '../store/session'
 import Header from './Header'
 import TaskCard, { Card } from './TaskCard'
 import TaskDialog from './TaskDialog'
+import TeamDialog from './TeamDialog'
 
-function Column({ name, tasks, onAdd, onOpen }) {
+function Column({ name, tasks, people, onAdd, onOpen }) {
   const { setNodeRef, isOver } = useDroppable({ id: name })
   return (
     <section aria-label={name} ref={setNodeRef} className={`rounded-xl border bg-gray-800 p-3 ${isOver ? 'border-blue-400' : 'border-gray-700'}`}>
@@ -19,7 +20,7 @@ function Column({ name, tasks, onAdd, onOpen }) {
       </div>
       <SortableContext items={tasks.map(t => t.id)} strategy={verticalListSortingStrategy}>
         <ul className="space-y-3">
-          {tasks.map(t => <TaskCard key={t.id} task={t} onOpen={() => onOpen(t.id)} />)}
+          {tasks.map(t => <TaskCard key={t.id} task={t} people={people} onOpen={() => onOpen(t.id)} />)}
         </ul>
       </SortableContext>
       {tasks.length === 0 && <p className="rounded-lg border border-dashed border-gray-600 px-3 py-8 text-center text-sm text-gray-300">No tasks here</p>}
@@ -39,7 +40,7 @@ function between(before, after) {
 export default function ProjectBoard() {
   const { id } = useParams()
   const { projects, tasks: allTasks, loading, updateTask } = useBoards()
-  const [dialog, setDialog] = useState(null) // { taskId } or { column }
+  const [dialog, setDialog] = useState(null) // { taskId }, { column } or { team }
   const [drag, setDrag] = useState(null)     // { taskId, columns } while a card is moving
 
   const project = projects.find(p => p.id === id)
@@ -102,25 +103,31 @@ export default function ProjectBoard() {
         {!loading && !project && <h1 className="mt-4 text-2xl font-bold">This project does not exist any more</h1>}
         {project && (
           <>
-            <h1 className="mt-1 mb-6 flex items-center gap-3 text-3xl font-bold tracking-tight wrap-anywhere">
-              <span className={`size-4 shrink-0 rounded-full ${project.color}`} />{project.name}
-            </h1>
+            <div className="mt-1 mb-6 flex flex-wrap items-center justify-between gap-3">
+              <h1 className="flex items-center gap-3 text-3xl font-bold tracking-tight wrap-anywhere">
+                <span className={`size-4 shrink-0 rounded-full ${project.color}`} />{project.name}
+              </h1>
+              <button type="button" className="btn btn-quiet" onClick={() => setDialog({ team: true })}>
+                <UsersThree size={20} /> {project.people.length > 1 ? `Team of ${project.people.length}` : 'Invite your team'}
+              </button>
+            </div>
             <DndContext sensors={sensors} collisionDetection={closestCorners} accessibility={{ announcements, screenReaderInstructions: instructions }}
               onDragStart={({ active }) => setDrag({ taskId: active.id, columns: saved })} onDragOver={onDragOver} onDragEnd={onDragEnd} onDragCancel={() => setDrag(null)}>
               <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-3">
                 {COLUMNS.map(c => (
-                  <Column key={c} name={c} tasks={columns[c].map(byId).filter(Boolean)} onAdd={() => setDialog({ column: c })} onOpen={taskId => setDialog({ taskId })} />
+                  <Column key={c} name={c} tasks={columns[c].map(byId).filter(Boolean)} people={project.people} onAdd={() => setDialog({ column: c })} onOpen={taskId => setDialog({ taskId })} />
                 ))}
               </div>
               <DragOverlay>
-                {drag && byId(drag.taskId) && <Card task={byId(drag.taskId)} lifted handle={<span className="w-7 shrink-0" />} />}
+                {drag && byId(drag.taskId) && <Card task={byId(drag.taskId)} people={project.people} lifted handle={<span className="w-7 shrink-0" />} />}
               </DragOverlay>
             </DndContext>
           </>
         )}
       </main>
-      {dialog && (dialog.column || byId(dialog.taskId)) && (
-        <TaskDialog key={dialog.taskId ?? 'new'} projectId={id} task={dialog.taskId && byId(dialog.taskId)} column={dialog.column} onClose={() => setDialog(null)} />
+      {dialog?.team && project && <TeamDialog project={project} onClose={() => setDialog(null)} />}
+      {dialog && project && (dialog.column || byId(dialog.taskId)) && (
+        <TaskDialog key={dialog.taskId ?? 'new'} projectId={id} people={project.people} task={dialog.taskId && byId(dialog.taskId)} column={dialog.column} onClose={() => setDialog(null)} />
       )}
     </>
   )

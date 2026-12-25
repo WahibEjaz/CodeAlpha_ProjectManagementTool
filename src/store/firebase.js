@@ -1,9 +1,9 @@
 import { initializeApp } from 'firebase/app'
 import {
-  createUserWithEmailAndPassword, getAuth, onAuthStateChanged, sendPasswordResetEmail,
+  connectAuthEmulator, createUserWithEmailAndPassword, getAuth, onAuthStateChanged, sendPasswordResetEmail,
   signInWithEmailAndPassword, signOut, updateProfile,
 } from 'firebase/auth'
-import { getDatabase, onValue, push, ref, update } from 'firebase/database'
+import { connectDatabaseEmulator, getDatabase, onValue, push, ref, update } from 'firebase/database'
 
 // These values are public by design. The rules in database.rules.json protect the data.
 const app = initializeApp({
@@ -19,13 +19,20 @@ const app = initializeApp({
 const auth = getAuth(app)
 const db = getDatabase(app)
 
+// For tests on your own computer: VITE_EMULATOR=1 npm run dev
+if (import.meta.env.VITE_EMULATOR) {
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true })
+  connectDatabaseEmulator(db, '127.0.0.1', 9000)
+}
+
 /* ---- Account ---- */
 
 let announce = () => {}
 
-const toAccount = user => user && {
-  user: { id: user.uid, name: user.displayName || user.email },
-  store: createStore(user.uid),
+const toAccount = user => {
+  if (!user) return null
+  const me = { id: user.uid, name: user.displayName || user.email.split('@')[0] }
+  return { user: me, store: createStore(me) }
 }
 
 export function watchAccount(onChange) {
@@ -46,25 +53,87 @@ export const leave = () => signOut(auth)
 
 /* ---- Data. It has the same actions as demo.js. ---- */
 
-function createStore(uid) {
-  const projects = `projects/${uid}`
-  const tasks = `tasks/${uid}`
+// A board lives with the person who made it. Members read and change it there,
+// and keep a list of the boards they joined under shared/<their id>.
+function createStore(me) {
+  const joined = {} // board id: id of the owner
+  const ownerOf = id => joined[id] ?? me.id
+  const board = id => `projects/${ownerOf(id)}/${id}`
+  const tasks = id => `tasks/${ownerOf(id)}/${id}`
+  const newCode = () => crypto.randomUUID().replaceAll('-', '')
 
   return {
+    canInvite: true,
+
     watch(onData, onError) {
-      const data = {}
-      const listen = (name, path) => onValue(ref(db, path), snapshot => {
-        data[name] = snapshot.val() ?? {}
-        if (data.projects && data.tasks) onData(data)
-      }, onError)
-      const stops = [listen('projects', projects), listen('tasks', tasks)]
-      return () => stops.forEach(stop => stop())
+      const own = {}      // my boards and their tasks
+      const boards = {}   // one entry for each board I joined: { project, tasks }
+      const stops = {}
+      let ready = false
+
+      const tell = () => {
+        if (!ready || !own.projects || !own.tasks) return
+        if (!Object.values(boards).every(found => found.project && found.tasks)) return
+        const data = { projects: { ...own.projects }, tasks: { ...own.tasks } }
+        for (const [id, found] of Object.entries(boards)) {
+          data.projects[id] = { ...found.project, ownerId: joined[id] }
+          data.tasks[id] = found.tasks
+        }
+        onData(data)
+      }
+
+      const forget = id => {
+        stops[id]?.()
+        delete stops[id]
+        delete boards[id]
+        delete joined[id]
+      }
+
+      const follow = (id, owner) => {
+        joined[id] = owner
+        boards[id] = {}
+        // The board was deleted, or its owner removed me
+        const lost = () => { if (boards[id]) { forget(id); update(ref(db, `shared/${me.id}`), { [id]: null }); tell() } }
+        const one = onValue(ref(db, `projects/${owner}/${id}`), found => { if (boards[id]) { boards[id].project = found.val(); tell() } }, lost)
+        const two = onValue(ref(db, `tasks/${owner}/${id}`), found => { if (boards[id]) { boards[id].tasks = found.val() ?? {}; tell() } }, lost)
+        stops[id] = () => { one(); two() }
+      }
+
+      const all = [
+        onValue(ref(db, `projects/${me.id}`), found => { own.projects = found.val() ?? {}; tell() }, onError),
+        onValue(ref(db, `tasks/${me.id}`), found => { own.tasks = found.val() ?? {}; tell() }, onError),
+        onValue(ref(db, `shared/${me.id}`), found => {
+          const list = found.val() ?? {}
+          for (const id of Object.keys(boards)) if (!list[id]) forget(id)
+          for (const [id, owner] of Object.entries(list)) if (!boards[id]) follow(id, owner)
+          ready = true
+          tell()
+        }, onError),
+      ]
+      return () => { all.forEach(stop => stop()); Object.keys(stops).forEach(forget) }
     },
-    addProject: async project => (await push(ref(db, projects), project)).key,
-    renameProject: (id, name) => update(ref(db, `${projects}/${id}`), { name }),
-    removeProject: id => update(ref(db), { [`${projects}/${id}`]: null, [`${tasks}/${id}`]: null }),
-    addTask: (projectId, task) => push(ref(db, `${tasks}/${projectId}`), task),
-    updateTask: (projectId, id, changes) => update(ref(db, `${tasks}/${projectId}/${id}`), changes),
-    removeTask: (projectId, id) => update(ref(db, `${tasks}/${projectId}`), { [id]: null }),
+
+    addProject: async project => (await push(ref(db, `projects/${me.id}`), { ...project, ownerName: me.name })).key,
+    renameProject: (id, name) => update(ref(db, board(id)), { name }),
+    removeProject: id => update(ref(db), { [board(id)]: null, [tasks(id)]: null }),
+
+    // Whoever has the link can join until there is a new one
+    newInvite: id => update(ref(db, board(id)), { invite: newCode(), ownerName: me.name }),
+    join: async (owner, id, code) => {
+      await update(ref(db, `projects/${owner}/${id}/members/${me.id}`), { name: me.name, code })
+      await update(ref(db, `shared/${me.id}`), { [id]: owner })
+    },
+    // The old link stops too, or that person could join again
+    removeMember: (id, person) => update(ref(db, board(id)), { [`members/${person}`]: null, invite: newCode() }),
+    leaveProject: async id => {
+      const place = `${board(id)}/members`
+      await update(ref(db, `shared/${me.id}`), { [id]: null })
+      await update(ref(db, place), { [me.id]: null })
+    },
+
+    addTask: (projectId, task) => push(ref(db, tasks(projectId)), task),
+    updateTask: (projectId, id, changes) => update(ref(db, `${tasks(projectId)}/${id}`), changes),
+    addComment: (projectId, id, comment) => push(ref(db, `${tasks(projectId)}/${id}/comments`), comment),
+    removeTask: (projectId, id) => update(ref(db, tasks(projectId)), { [id]: null }),
   }
 }

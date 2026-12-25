@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react'
+import { DEMO } from '../config'
 import { demoStore, DEMO_USER } from './demo'
 import { SessionContext } from './session'
 
 const KEY = 'taskflow-mode' // 'demo', 'account' or nothing
 
 function savedMode() {
-  try { return localStorage.getItem(KEY) } catch { return null }
+  try {
+    const mode = localStorage.getItem(KEY)
+    return mode === 'demo' && !DEMO ? null : mode
+  } catch { return null }
 }
 
 // Firebase is big, so it only loads for people who need it

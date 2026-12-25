@@ -1,11 +1,15 @@
-import { Link, Navigate, Route, Routes } from 'react-router-dom'
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import BoardsProvider from './store/BoardsProvider'
 import SessionProvider from './store/SessionProvider'
 import { useSession } from './store/session'
 import ProjectBoard from './components/ProjectBoard'
 import Dashboard from './pages/Dashboard'
+import Join from './pages/Join'
 import Login from './pages/Login'
 import Register from './pages/Register'
+
+// Goes back to the invitation somebody had opened, or to the projects
+const SignedIn = () => <Navigate to={useLocation().state?.next ?? '/'} replace />
 
 function Pages() {
   const { user, store, waiting } = useSession()
@@ -22,12 +26,13 @@ function Pages() {
   }
 
   return (
-    <BoardsProvider key={user.id} store={store}>
+    <BoardsProvider key={user.id} user={user} store={store}>
       <Routes>
         <Route path="/" element={<Dashboard />} />
         <Route path="/project/:id" element={<ProjectBoard />} />
-        <Route path="/login" element={<Navigate to="/" replace />} />
-        <Route path="/register" element={<Navigate to="/" replace />} />
+        <Route path="/join/:owner/:id/:code" element={<Join />} />
+        <Route path="/login" element={<SignedIn />} />
+        <Route path="/register" element={<SignedIn />} />
         <Route path="*" element={
           <main className="grid min-h-dvh place-content-center gap-4 text-center">
             <h1 className="text-2xl font-bold">This page does not exist</h1>

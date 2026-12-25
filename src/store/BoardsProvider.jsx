@@ -4,21 +4,27 @@ import { BoardsContext } from './session'
 // The database keeps things as { id: value }. The pages want sorted lists.
 const toList = (group, rank) => Object.entries(group ?? {}).map(([id, value]) => ({ ...value, id })).sort((a, b) => rank(a) - rank(b))
 
-function toLists(data) {
-  const projects = toList(data.projects, p => p.createdAt)
+function toLists(data, me) {
+  const projects = toList(data.projects, p => p.createdAt).map(({ ownerId = me.id, ownerName, members, ...p }) => ({
+    ...p,
+    ownerId,
+    mine: ownerId === me.id,
+    // Everybody on the board. The first one made it.
+    people: [{ id: ownerId, name: ownerName ?? me.name }, ...toList(members, () => 0).map(({ id, name }) => ({ id, name }))],
+  }))
   const tasks = Object.fromEntries(projects.map(p => [
     p.id,
-    toList(data.tasks?.[p.id], t => t.order ?? t.createdAt).map(t => ({ ...t, comments: Object.values(t.comments ?? {}) })),
+    toList(data.tasks?.[p.id], t => t.order ?? t.createdAt).map(t => ({ ...t, comments: toList(t.comments, c => c.createdAt) })),
   ]))
   return { projects, tasks }
 }
 
-export default function BoardsProvider({ store, children }) {
+export default function BoardsProvider({ user, store, children }) {
   const [lists, setLists] = useState(null)
   const [failed, setFailed] = useState(false)  // could not load
   const [notSaved, setNotSaved] = useState(false)
 
-  useEffect(() => store.watch(data => { setFailed(false); setLists(toLists(data)) }, () => setFailed(true)), [store])
+  useEffect(() => store.watch(data => { setFailed(false); setLists(toLists(data, user)) }, () => setFailed(true)), [store, user])
 
   // Every action reports a problem in the same place
   const safe = action => (...input) => {
@@ -36,7 +42,13 @@ export default function BoardsProvider({ store, children }) {
     removeProject: safe(store.removeProject),
     addTask: safe(store.addTask),
     updateTask: safe(store.updateTask),
+    addComment: safe(store.addComment),
     removeTask: safe(store.removeTask),
+    canInvite: store.canInvite,
+    newInvite: safe(store.newInvite),
+    removeMember: safe(store.removeMember),
+    leaveProject: safe(store.leaveProject),
+    join: store.join, // the invitation page shows its own message
   }
 
   return (

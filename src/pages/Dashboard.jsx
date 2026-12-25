@@ -39,7 +39,7 @@ function DeleteDialog({ project, count, onClose }) {
   const { removeProject } = useBoards()
   return (
     <Dialog title={`Delete ${project.name}?`} onClose={onClose}>
-      <p className="mb-5 text-gray-300">{count > 0 ? `Its ${count === 1 ? 'task is' : `${count} tasks are`} deleted too.` : 'It has no tasks.'} You cannot undo this.</p>
+      <p className="mb-5 text-gray-300">{count > 0 ? `Its ${count === 1 ? 'task is' : `${count} tasks are`} deleted too.` : 'It has no tasks.'} {project.people.length > 1 && ' It disappears for everybody on the board.'} You cannot undo this.</p>
       <div className="flex justify-end gap-3">
         <button type="button" className="btn btn-quiet" onClick={onClose}>Keep it</button>
         <button type="button" className="btn btn-danger" onClick={() => { onClose(); removeProject(project.id) }}>Delete project</button>
@@ -61,15 +61,20 @@ function ProjectCard({ project, tasks, onRename, onDelete }) {
             {/* The link covers the whole card, and the two buttons sit above it */}
             <Link to={`/project/${project.id}`} className="after:absolute after:inset-0 hover:text-blue-300">{project.name}</Link>
           </h2>
-          <div className="relative -mr-2 flex">
-            <button type="button" className="btn-icon" aria-label={`Rename ${project.name}`} onClick={onRename}><PencilSimple size={18} /></button>
-            <button type="button" className="btn-icon" aria-label={`Delete ${project.name}`} onClick={onDelete}><Trash size={18} /></button>
-          </div>
+          {project.mine && (
+            <div className="relative -mr-2 flex">
+              <button type="button" className="btn-icon" aria-label={`Rename ${project.name}`} onClick={onRename}><PencilSimple size={18} /></button>
+              <button type="button" className="btn-icon" aria-label={`Delete ${project.name}`} onClick={onDelete}><Trash size={18} /></button>
+            </div>
+          )}
         </div>
         <p className="mt-4 text-sm text-gray-300">
           {tasks.length === 0 ? 'No tasks yet' : `${done} of ${tasks.length} done`}
           {late > 0 && <span className="text-red-300">, {late} overdue</span>}
         </p>
+        {project.people.length > 1 && (
+          <p className="mt-1 text-sm text-gray-300">{project.mine ? `Shared with ${project.people.slice(1).map(p => p.name).join(', ')}` : `Shared by ${project.people[0].name}`}</p>
+        )}
         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-gray-700">
           <div className="h-full rounded-full bg-gray-300" style={{ width: `${tasks.length ? done / tasks.length * 100 : 0}%` }} />
         </div>
@@ -95,7 +100,7 @@ export default function Dashboard() {
         </div>
 
         {loading && <p role="status" className="text-gray-300">Loading your projects</p>}
-        {failed && <p role="alert" className="rounded-xl border border-red-400 bg-gray-800 p-5">Your projects could not be loaded. Reload the page, or sign out and use the demo.</p>}
+        {failed && <p role="alert" className="rounded-xl border border-red-400 bg-gray-800 p-5">Your projects could not be loaded. Reload the page, or sign out and in again.</p>}
         {!loading && !failed && projects.length === 0 && (
           <div className="grid justify-items-center gap-3 rounded-xl border border-dashed border-gray-600 px-6 py-16 text-center">
             <Kanban size={48} weight="duotone" className="text-blue-300" />
